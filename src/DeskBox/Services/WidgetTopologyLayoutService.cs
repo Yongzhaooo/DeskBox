@@ -442,11 +442,7 @@ internal sealed class WidgetTopologyLayoutService
         // flag, DPI, and geometry are metadata that can change under one key
         // without spawning a new profile (spec 5.6 / D5 — resolution flips
         // must not revive old arrangements).
-        IEnumerable<string> tokens = monitors
-            .Select(monitor => DisplayIdentityTokens.TokenFor(
-                monitor.StableId,
-                monitor.MonitorWidth,
-                monitor.MonitorHeight))
+        IEnumerable<string> tokens = DisplayIdentityTokens.TokensFor(monitors)
             .OrderBy(token => token, StringComparer.Ordinal);
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", tokens)));
         return CurrentTopologyKeyPrefix + Convert.ToHexString(hash.AsSpan(0, 12));
@@ -527,14 +523,12 @@ internal sealed class WidgetTopologyLayoutService
             return "geometry-only";
         }
 
-        string normalized = stableId.Trim();
-        if (normalized.Equals("unknown-display", StringComparison.OrdinalIgnoreCase) ||
-            normalized.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase))
+        if (DisplayPlacementResolver.IsDegenerateIdentity(stableId))
         {
             return "geometry-only";
         }
 
-        return normalized.ToUpperInvariant();
+        return stableId.Trim().ToUpperInvariant();
     }
 
     private static bool HaveSameProjectionMetadata(
@@ -570,9 +564,10 @@ internal sealed class WidgetTopologyLayoutService
         // only clamped when realized (spec 5.6, fixing defect B5).
         Dictionary<string, WidgetTopologyMonitorProfile> byStableId = [];
         HashSet<string> ambiguousTokens = new(StringComparer.OrdinalIgnoreCase);
-        foreach (var tokenGroup in targetMonitors.GroupBy(
-                     monitor => DisplayIdentityTokens.TokenFor(monitor),
-                     StringComparer.OrdinalIgnoreCase))
+        IReadOnlyList<string> targetTokens = DisplayIdentityTokens.TokensFor(targetMonitors);
+        foreach (var tokenGroup in targetMonitors
+                     .Select((monitor, index) => (Monitor: monitor, Token: targetTokens[index]))
+                     .GroupBy(pair => pair.Token, pair => pair.Monitor, StringComparer.OrdinalIgnoreCase))
         {
             WidgetTopologyMonitorProfile[] groupMonitors = [.. tokenGroup];
             if (groupMonitors.Length > 1)
@@ -606,6 +601,13 @@ internal sealed class WidgetTopologyLayoutService
                     layout.PositionMonitorStableId,
                     hasGeometry ? SafeWidth(layout.PositionMonitorKey) : 0,
                     hasGeometry ? SafeHeight(layout.PositionMonitorKey) : 0);
+            if (!byStableId.ContainsKey(token) &&
+                DisplayIdentityTokens.HardwareIdOf(layout.PositionMonitorStableId) is { } hardwareId)
+            {
+                // The entry still names the monitor's previous instance path.
+                token = DisplayIdentityTokens.HardwareToken(hardwareId);
+            }
+
             WidgetTopologyMonitorProfile? monitor = null;
             if (!ambiguousTokens.Contains(token) &&
                 !byStableId.TryGetValue(token, out monitor) &&

@@ -255,7 +255,10 @@ public static class DisplayPlacementResolver
         }
 
         string trimmed = stableId.Trim();
+        // "WinDisc" is the placeholder Windows reports while no real monitor
+        // is attached to the target; it names no physical display.
         return trimmed.Equals("unknown-display", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Equals("WinDisc", StringComparison.OrdinalIgnoreCase) ||
                trimmed.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase);
     }
 

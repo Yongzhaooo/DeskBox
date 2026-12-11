@@ -1225,6 +1225,102 @@ public sealed class WidgetTopologyLayoutServiceTests
         Assert.Equal(24, right.PositionMarginX, 6);
     }
 
+    private const string Tcl4kPortA =
+        @"\\?\DISPLAY#TCL2702#5&3942a121&0&UID8449#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+    private const string Tcl4kPortB =
+        @"\\?\DISPLAY#TCL2702#5&3942a121&0&UID8451#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+    private const string IddVirtualDisplay =
+        @"\\?\DISPLAY#MTT1337#1&28a6823a&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+    [Fact]
+    public void SingleMonitorSwappedForVirtualDisplayAndBack_RestoresExactLayout()
+    {
+        WidgetConfig left = CreateRowWidget("left", WidgetPositionAnchors.LeftTop, 64, 738, 374);
+        WidgetConfig right = CreateRowWidget("right", WidgetPositionAnchors.RightTop, 64, 855, 602);
+        PlaceOn4kAt225(left, right);
+        var settings = new AppSettings { Widgets = [left, right] };
+        var service = new WidgetTopologyLayoutService();
+        WidgetDisplayTopologySnapshot physical = WidgetTopologyLayoutService.CreateSnapshotForTest(
+            Monitor(Tcl4kPortA, @"\\.\DISPLAY1", true, 0, 0, 3840, 2052, 2.25));
+        WidgetDisplayTopologySnapshot virtualOnly = WidgetTopologyLayoutService.CreateSnapshotForTest(
+            Monitor(IddVirtualDisplay, @"\\.\DISPLAY9", true, 0, 0, 3440, 1368, 1.5));
+
+        service.Activate(settings, physical);
+        var before = new[] { Bounds(left), Bounds(right) };
+
+        service.Activate(settings, virtualOnly);
+        service.Activate(settings, physical);
+
+        Assert.Equal(before, new[] { Bounds(left), Bounds(right) });
+    }
+
+    [Fact]
+    public void SameMonitorReEnumeratedOnAnotherPort_ReusesItsLayoutProfile()
+    {
+        WidgetConfig left = CreateRowWidget("left", WidgetPositionAnchors.LeftTop, 64, 738, 374);
+        WidgetConfig right = CreateRowWidget("right", WidgetPositionAnchors.RightTop, 64, 855, 602);
+        PlaceOn4kAt225(left, right);
+        var settings = new AppSettings { Widgets = [left, right] };
+        var service = new WidgetTopologyLayoutService();
+        WidgetDisplayTopologySnapshot portA = WidgetTopologyLayoutService.CreateSnapshotForTest(
+            Monitor(Tcl4kPortA, @"\\.\DISPLAY1", true, 0, 0, 3840, 2052, 2.25));
+        WidgetDisplayTopologySnapshot portB = WidgetTopologyLayoutService.CreateSnapshotForTest(
+            Monitor(Tcl4kPortB, @"\\.\DISPLAY1", true, 0, 0, 3840, 2052, 2.25));
+
+        service.Activate(settings, portA);
+        var before = new[] { Bounds(left), Bounds(right) };
+
+        service.Activate(settings, portB);
+
+        Assert.Equal(portA.Key, portB.Key);
+        Assert.Single(settings.WidgetTopologyLayouts);
+        Assert.Equal(before, new[] { Bounds(left), Bounds(right) });
+    }
+
+    [Fact]
+    public void ProfileStoredUnderPreHardwareIdKey_IsRestoredAfterUpgrade()
+    {
+        WidgetConfig left = CreateRowWidget("left", WidgetPositionAnchors.LeftTop, 64, 738, 374);
+        WidgetConfig right = CreateRowWidget("right", WidgetPositionAnchors.RightTop, 64, 855, 602);
+        PlaceOn4kAt225(left, right);
+        var settings = new AppSettings { Widgets = [left, right] };
+        var service = new WidgetTopologyLayoutService();
+        WidgetDisplayTopologySnapshot physical = WidgetTopologyLayoutService.CreateSnapshotForTest(
+            Monitor(Tcl4kPortA, @"\\.\DISPLAY1", true, 0, 0, 3840, 2052, 2.25));
+
+        service.Activate(settings, physical);
+        var before = new[] { Bounds(left), Bounds(right) };
+        WidgetTopologyLayoutProfile stored = settings.WidgetTopologyLayouts[physical.Key];
+        settings.WidgetTopologyLayouts = new Dictionary<string, WidgetTopologyLayoutProfile>
+        {
+            ["v4-0123456789ABCDEF01234567"] = stored
+        };
+        settings.ActiveWidgetTopologyKey = "v4-0123456789ABCDEF01234567";
+
+        service.Activate(settings, physical);
+
+        Assert.Equal(physical.Key, settings.ActiveWidgetTopologyKey);
+        Assert.Equal(before, new[] { Bounds(left), Bounds(right) });
+    }
+
+    [Fact]
+    public void WindowsDisconnectedPlaceholderId_IsTreatedAsDegenerate()
+    {
+        Assert.True(DisplayPlacementResolver.IsDegenerateIdentity("WinDisc"));
+    }
+
+    // Physical cache consistent with the anchors/margins at 3840 px, 225 %.
+    private static void PlaceOn4kAt225(WidgetConfig left, WidgetConfig right)
+    {
+        left.X = 144;
+        left.Y = 90;
+        right.X = 1772; // 3840 - 144 - 855 * 2.25, rounded to whole pixels
+        right.Y = 90;
+    }
+
+    private static (double X, double Y, double Width, double Height) Bounds(WidgetConfig widget) =>
+        (Math.Round(widget.X, 3), Math.Round(widget.Y, 3), Math.Round(widget.Width, 3), Math.Round(widget.Height, 3));
+
     private static WidgetConfig CreateWidget() => new()
     {
         Id = "widget-1",

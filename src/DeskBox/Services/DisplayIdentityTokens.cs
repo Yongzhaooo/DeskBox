@@ -27,8 +27,57 @@ internal static class DisplayIdentityTokens
     public static string TokenFor(Models.WidgetTopologyMonitorProfile monitor) =>
         TokenFor(monitor.StableId, monitor.MonitorWidth, monitor.MonitorHeight);
 
+    /// <summary>
+    /// Set-level tokens: a monitor whose PnP hardware id (EDID vendor +
+    /// product, e.g. "TCL2702") is unique within the set is identified by
+    /// that id alone. The instance segment of its interface path changes
+    /// whenever Windows re-enumerates it (another port, a driver reinstall,
+    /// an OS upgrade), which used to orphan the profile and make the same
+    /// monitor look like a brand-new display. Same-model monitors in one
+    /// set keep their full path so they stay distinguishable.
+    /// </summary>
+    public static IReadOnlyList<string> TokensFor(
+        IReadOnlyList<(string StableId, int Width, int Height)> monitors)
+    {
+        string?[] hardwareIds = monitors.Select(monitor => HardwareIdOf(monitor.StableId)).ToArray();
+        return monitors
+            .Select((monitor, index) =>
+                hardwareIds[index] is { } hardwareId &&
+                hardwareIds.Count(other => string.Equals(other, hardwareId, StringComparison.OrdinalIgnoreCase)) == 1
+                    ? HardwareToken(hardwareId)
+                    : TokenFor(monitor.StableId, monitor.Width, monitor.Height))
+            .ToList();
+    }
+
+    public static IReadOnlyList<string> TokensFor(IReadOnlyList<Models.WidgetTopologyMonitorProfile> monitors) =>
+        TokensFor(monitors.Select(monitor => (monitor.StableId, monitor.MonitorWidth, monitor.MonitorHeight)).ToList());
+
+    public static string HardwareToken(string hardwareId) => "hw:" + hardwareId.ToUpperInvariant();
+
+    /// <summary>
+    /// Hardware id of a monitor device interface path such as
+    /// <c>\\?\DISPLAY#TCL2702#5&amp;3942a121&amp;0&amp;UID8451#{guid}</c>,
+    /// or null for anything else (degenerate ids, legacy formats).
+    /// </summary>
+    public static string? HardwareIdOf(string? stableId)
+    {
+        if (DisplayPlacementResolver.IsDegenerateIdentity(stableId))
+        {
+            return null;
+        }
+
+        string[] parts = stableId!.Trim().Split('#');
+        return parts.Length >= 4 &&
+               parts[0].EndsWith("DISPLAY", StringComparison.OrdinalIgnoreCase) &&
+               parts[1].Length > 0
+            ? parts[1].ToUpperInvariant()
+            : null;
+    }
+
     public static IReadOnlyList<string> CurrentSet() =>
-        WidgetScreenCatalog.Capture().Select(TokenFor).ToList();
+        TokensFor(WidgetScreenCatalog.Capture()
+            .Select(screen => (screen.StableId, screen.Monitor.Width, screen.Monitor.Height))
+            .ToList());
 
     /// <summary>
     /// The persisted display set of the active topology profile, duplicates
@@ -44,7 +93,7 @@ internal static class DisplayIdentityTokens
             return [];
         }
 
-        return profile.Monitors.Select(TokenFor).ToList();
+        return TokensFor(profile.Monitors);
     }
 
     /// <summary>
