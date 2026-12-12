@@ -1288,12 +1288,25 @@ public sealed class WidgetTopologyLayoutServiceTests
         WidgetDisplayTopologySnapshot physical = WidgetTopologyLayoutService.CreateSnapshotForTest(
             Monitor(Tcl4kPortA, @"\\.\DISPLAY1", true, 0, 0, 3840, 2052, 2.25));
 
+        WidgetDisplayTopologySnapshot virtualOnly = WidgetTopologyLayoutService.CreateSnapshotForTest(
+            Monitor(IddVirtualDisplay, @"\\.\DISPLAY9", true, 0, 0, 3440, 1368, 1.5));
+
         service.Activate(settings, physical);
         var before = new[] { Bounds(left), Bounds(right) };
-        WidgetTopologyLayoutProfile stored = settings.WidgetTopologyLayouts[physical.Key];
+
+        // A newer deliberate placement made while on the virtual display.
+        service.Activate(settings, virtualOnly);
+        left.PositionMarginX += 400;
+        left.X += 600;
+        left.LastUserPlacementUtc = DateTimeOffset.UtcNow.AddMinutes(5);
+        service.Activate(settings, physical);
+        Assert.Equal(before, new[] { Bounds(left), Bounds(right) });
+
+        // Re-key both profiles the way a pre-hardware-id build stored them.
         settings.WidgetTopologyLayouts = new Dictionary<string, WidgetTopologyLayoutProfile>
         {
-            ["v4-0123456789ABCDEF01234567"] = stored
+            ["v4-0123456789ABCDEF01234567"] = settings.WidgetTopologyLayouts[physical.Key],
+            ["v4-89ABCDEF0123456789ABCDEF"] = settings.WidgetTopologyLayouts[virtualOnly.Key]
         };
         settings.ActiveWidgetTopologyKey = "v4-0123456789ABCDEF01234567";
 

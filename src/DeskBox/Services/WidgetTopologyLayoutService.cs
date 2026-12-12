@@ -315,6 +315,26 @@ internal sealed class WidgetTopologyLayoutService
             CaptureAllSurfaces(settings, sourceProfile);
         }
 
+        if (!settings.WidgetLayout.WidgetTopologyLayouts.ContainsKey(topology.Key) &&
+            FindSameHardwareProfileKey(settings, topology, previousKey) is { } sameHardwareKey)
+        {
+            // The same physical monitors stored under a key derived from
+            // their old instance paths (pre-hardware-id key, or another port):
+            // adopt that profile whole. Re-seeding surface by surface would
+            // pull placements from unrelated display combinations.
+            WidgetTopologyLayoutProfile adopted = settings.WidgetLayout.WidgetTopologyLayouts[sameHardwareKey];
+            settings.WidgetLayout.WidgetTopologyLayouts.Remove(sameHardwareKey);
+            settings.WidgetLayout.WidgetTopologyLayouts[topology.Key] = adopted;
+            if (string.Equals(previousKey, sameHardwareKey, StringComparison.Ordinal))
+            {
+                previousKey = topology.Key;
+                settings.WidgetLayout.ActiveWidgetTopologyKey = topology.Key;
+            }
+
+            changed = true;
+            App.Log($"[DisplayTopology] Adopted same-hardware layout profile {sameHardwareKey} -> {topology.Key}");
+        }
+
         if (!settings.WidgetTopologyLayouts.TryGetValue(topology.Key, out WidgetTopologyLayoutProfile? targetProfile))
         {
             WidgetTopologyLayoutProfile? compatibleProfile = FindCompatibleProfile(
@@ -489,6 +509,37 @@ internal sealed class WidgetTopologyLayoutService
 
         return FormattableString.Invariant(
             $"{identity};{monitor.IsPrimary};{NormalizeScale(monitor.DpiScale):F3};{monitor.MonitorX},{monitor.MonitorY},{monitor.MonitorWidth},{monitor.MonitorHeight}");
+    }
+
+    /// <summary>
+    /// Key of a stored profile whose monitors are the same hardware set as
+    /// <paramref name="topology"/> (equal set-level identity tokens, at least
+    /// one of them hardware-id based). The active profile wins, then the most
+    /// recently used one.
+    /// </summary>
+    private static string? FindSameHardwareProfileKey(
+        AppSettings settings,
+        WidgetDisplayTopologySnapshot topology,
+        string? previousKey)
+    {
+        List<string> targetTokens = DisplayIdentityTokens.TokensFor(topology.Monitors)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (!targetTokens.Any(token => token.StartsWith("hw:", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        return settings.WidgetLayout.WidgetTopologyLayouts
+            .Where(pair =>
+                pair.Value?.Monitors is { Count: > 0 } monitors &&
+                DisplayIdentityTokens.TokensFor(monitors)
+                    .Order(StringComparer.OrdinalIgnoreCase)
+                    .SequenceEqual(targetTokens, StringComparer.OrdinalIgnoreCase))
+            .OrderByDescending(pair => string.Equals(pair.Key, previousKey, StringComparison.Ordinal))
+            .ThenByDescending(pair => pair.Value.LastUsedAtUtc)
+            .Select(pair => pair.Key)
+            .FirstOrDefault();
     }
 
     private static WidgetTopologyLayoutProfile? FindCompatibleProfile(
